@@ -1,0 +1,310 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海湖國小調代課系統｜啟瑞老師</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="config.js"></script><script src="seed.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:"Microsoft JhengHei",system-ui,sans-serif;background:linear-gradient(180deg,#e0f2fe,#f0fdfa);color:#0f2a3d}
+header{background:linear-gradient(120deg,#0369a1,#0d9488);color:#fff;padding:18px 20px}
+header h1{margin:0;font-size:26px}header p{margin:4px 0 0;opacity:.92}
+nav{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0}
+nav button{border:0;border-radius:999px;padding:9px 16px;background:#fff;cursor:pointer;font-size:15px;box-shadow:0 1px 4px #0002}
+nav button.on{background:#0369a1;color:#fff;font-weight:700}
+main{padding:16px;max-width:1180px;margin:auto}
+.card{background:#fff;border-radius:16px;padding:16px;margin-bottom:16px;box-shadow:0 2px 10px #0369a122}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #bae6fd;padding:7px;text-align:center;vertical-align:top}
+th{background:#e0f2fe}td.lesson{cursor:pointer;background:#f0fdfa}td.lesson:hover{background:#ccfbf1;outline:2px solid #0d9488}
+.small{font-size:13px;color:#475569}.btn{border:0;border-radius:10px;padding:9px 14px;background:#0369a1;color:#fff;cursor:pointer;font-size:15px}
+.btn.alt{background:#0d9488}.btn.warn{background:#dc2626}.btn.grey{background:#64748b}
+input,select,textarea{padding:8px;border:1px solid #7dd3fc;border-radius:8px;font-size:15px;margin:2px}
+.tag{display:inline-block;background:#e0f2fe;border-radius:999px;padding:2px 9px;margin:2px;font-size:13px}
+.rec{border:1px solid #bae6fd;border-radius:12px;padding:10px;margin:8px 0;display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.modal{position:fixed;inset:0;background:#0008;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:20px}
+.modal.box{background:#fff;border-radius:16px;padding:20px;max-width:720px;width:100%}
+footer{text-align:center;color:#475569;padding:20px;font-size:13px}
+@media print{nav,header p,.noprint{display:none}body{background:#fff}}
+</style></head><body>
+<header><h1>🌊 海湖國小調代課系統 🐬⛵</h1><p id="who">學校 Google 帳號登入後，看自己的課表、點課申請代課／調課</p></header>
+<div id="loginCard" class="card" style="max-width:560px;margin:24px auto;text-align:center">
+<h2>🔐 學校帳號登入</h2><p>請用 <b>@mail.hwes.tyc.edu.tw</b> 學校 Google 帳號登入。<br>登入後還需在允許名單內（管理員新增）。</p>
+<button class="btn" onclick="login()">用學校 Google 帳號登入</button>
+<p class="small" id="loginMsg"></p></div>
+<div id="app" style="display:none">
+<nav>
+<button data-tab="mine" class="on" onclick="tab('mine')">📅 我的課表</button>
+<button data-tab="board" onclick="tab('board')">📋 調代課看板</button>
+<button data-tab="reqs" onclick="tab('reqs')">📝 我的申請</button>
+<button data-tab="month" onclick="tab('month')">💰 月結鐘點</button>
+<button data-tab="admin" id="adminTab" style="display:none" onclick="tab('admin')">🛠️ 管理</button>
+<button onclick="logout()">登出</button>
+</nav><main>
+<section id="t-mine" class="card">
+<h2>我的週課表 <span class="small">點一節課即可申請代課／調課</span></h2>
+<label>教師 <select id="teacherSel" onchange="renderMine()"></select></label>
+<span id="seedNote" class="tag" style="display:none">⚠️ 目前顯示種子範例課表（排課系統範例排課），正式課表待管理員匯入</span>
+<div id="mineTable" style="overflow:auto;margin-top:10px"></div>
+</section>
+<section id="t-board" class="card" style="display:none"><h2>調代課看板</h2>
+<label>日期 <input type="date" id="boardDate" onchange="renderBoard()"></label>
+<button class="btn alt noprint" onclick="copyBoard()">📋 複製 LINE 公告</button>
+<button class="btn grey noprint" onclick="window.print()">🖨️ 列印</button>
+<div id="boardList"></div></section>
+<section id="t-reqs" class="card" style="display:none"><h2>我的申請</h2><div id="reqList"></div></section>
+<section id="t-month" class="card" style="display:none"><h2>月結鐘點（已確認代課）</h2>
+<label>月份 <input type="month" id="monthSel" onchange="renderMonth()"></label>
+<label>每節單價 <input type="number" id="rateInput" style="width:90px"> 元</label>
+<button class="btn alt" onclick="downloadExcel()">⬇️ 下載月結 Excel</button>
+<div id="monthList" style="margin-top:10px"></div></section>
+<section id="t-admin" class="card" style="display:none"><h2>管理</h2>
+<h3>課表匯入</h3>
+<button class="btn" onclick="importSeed()">匯入種子課表到雲端（420 節）</button>
+<p class="small">或貼上 CSV（每列：教師,班級,科目,星期1-5,節次1-7），會覆蓋本學期課表：</p>
+<textarea id="csvText" rows="5" style="width:100%" placeholder="王小明,一甲,國語,1,1"></textarea>
+<button class="btn alt" onclick="importCsv()">匯入 CSV 覆蓋課表</button>
+<h3>允許名單（學校信箱）</h3>
+<input id="allowEmail" placeholder="teacher@mail.hwes.tyc.edu.tw" size="32">
+<input id="allowName" placeholder="教師姓名" size="12">
+<select id="allowRole"><option value="teacher">教師</option><option value="admin">管理員</option></select>
+<button class="btn" onclick="addAllow()">新增</button>
+<div id="allowList"></div>
+<h3>全部申請（確認／取消）</h3><div id="adminReqs"></div>
+</section>
+</main></div>
+<div class="modal" id="applyModal"><div class="box">
+<h2 id="applyTitle">申請調代課</h2>
+<label>日期 <input type="date" id="applyDate" onchange="renderRecs()"></label>
+<label>方式 <select id="applyMode" onchange="renderRecs()"><option value="sub">找人代課</option><option value="swap">節次調課</option></select></label>
+<label>假別 <select id="leaveType"><option>事假</option><option>病假</option><option>公假</option><option>家庭照顧假</option><option>婚假</option><option>喪假</option><option>其他</option></select></label>
+<label>計費 <select id="billing"><option>公費代課</option><option>自費代課</option><option>不支鐘點</option></select></label>
+<input id="applyNote" placeholder="備註（選填）" style="width:100%">
+<div id="recList"></div>
+<button class="btn grey" onclick="closeModal()">關閉</button>
+</div></div>
+<footer>參考石門國小線上調代課系統（阿凱老師，MIT）與詩穎老師線上調代課範本概念，海湖版：啟瑞老師。資料存學校 Supabase，僅允許名單學校帳號存取。</footer>
+<script>
+'use strict';
+const WD=['','週一','週二','週三','週四','週五'];
+const sb=supabase.createClient(APP_CONFIG.SUPABASE_URL,APP_CONFIG.SUPABASE_ANON_KEY);
+let ME=null,MYROW=null,SCHED=[],REQS=[],TERM={school_year:115,semester:1},RATE=336,SEED_MODE=false,CUR=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmt(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function weekdayOf(dateStr){const w=new Date(dateStr+'T00:00:00').getDay();return w===0?7:w}
+function addDays(dateStr,n){const d=new Date(dateStr+'T00:00:00');d.setDate(d.getDate()+n);return fmt(d)}
+function nextDateForWeekday(wd){let d=new Date();for(let i=0;i<14;i++){const s=fmt(d);if(weekdayOf(s)===wd)return s;d.setDate(d.getDate()+1)}return fmt(new Date())}
+/* ---- 純邏輯（可測試） ---- */
+function busy(sched,teacher,wd,period){return sched.some(c=>c.teacher===teacher&&+c.weekday===wd&&+c.period===period)}
+function monthSubCount(reqs,teacher,month){return reqs.filter(r=>r.mode==='sub'&&r.sub_teacher===teacher&&r.status!=='cancelled'&&String(r.date).startsWith(month)).length}
+function recommend(sched,reqs,lesson,date){
+const wd=weekdayOf(date),month=date.slice(0,7);
+const teachers=[...new Set(sched.map(c=>c.teacher))].filter(t=>t!==lesson.teacher);
+return teachers.filter(t=>!busy(sched,t,wd,lesson.period))
+.filter(t=>!reqs.some(r=>r.date===date&&+r.period===+lesson.period&&r.status!=='cancelled'&&r.sub_teacher===t))
+.map(t=>{
+let score=0;const why=[];
+if(sched.some(c=>c.teacher===t&&c.subj===lesson.subj)){score+=3;why.push('同科目')}
+if(sched.some(c=>c.teacher===t&&c.cls===lesson.cls)){score+=2;why.push('也教這班')}
+if(sched.some(c=>c.teacher===t&&+c.weekday===wd)){score+=1;why.push('當天在校')}
+const mc=monthSubCount(reqs,t,month);score-=mc;if(mc)why.push('本月已代'+mc+'節');
+const load=sched.filter(c=>c.teacher===t).length;score-=load/20;
+const ps=new Set(sched.filter(c=>c.teacher===t&&+c.weekday===wd).map(c=>+c.period));ps.add(+lesson.period);
+const consec=[[1,2,3,4],[5,6,7]].some(b=>{let run=0;for(const p of b){run=ps.has(p)?run+1:0;if(run>=3)return true}return false});
+if(consec)why.push('⚠️會連續3節');
+return{teacher:t,score:Math.round(score*10)/10,why,load};
+}).sort((a,b)=>b.score-a.score);
+}
+function swapCandidates(sched,lesson,date){
+const wd=weekdayOf(date),out=[];
+for(let off=-14;off<=14;off++){if(!off)continue;const d2=addDays(date,off),wd2=weekdayOf(d2);
+if(wd2>5)continue;
+sched.filter(c=>c.cls===lesson.cls&&c.teacher!==lesson.teacher&&+c.weekday===wd2)
+.forEach(c=>{if(!busy(sched,lesson.teacher,wd2,c.period)&&!busy(sched,c.teacher,wd,lesson.period))
+out.push({teacher:c.teacher,subj:c.subj,date:d2,weekday:wd2,period:+c.period})});
+}
+return out.slice(0,30);
+}
+function monthStats(reqs,month,rate){
+const rows=reqs.filter(r=>r.mode==='sub'&&r.status==='confirmed'&&String(r.date).startsWith(month));
+const by={};
+rows.forEach(r=>{const k=r.sub_teacher+'|'+r.billing;by[k]=by[k]||{teacher:r.sub_teacher,billing:r.billing,count:0,amount:0};
+by[k].count++;by[k].amount+=r.billing==='不支鐘點'?0:rate});
+return{summary:Object.values(by).sort((a,b)=>b.amount-a.amount),detail:rows};
+}
+if(typeof module!=='undefined')module.exports={recommend,swapCandidates,monthStats,weekdayOf};
+/* ---- 登入與載入 ---- */
+async function login(){await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{hd:APP_CONFIG.SCHOOL_DOMAIN}}})}
+async function logout(){await sb.auth.signOut();location.reload()}
+async function init(){
+const{data:{session}}=await sb.auth.getSession();
+if(!session)return;
+ME=session.user.email;
+const{data:allow,error}=await sb.from('sub_allowed_users').select('*').ilike('email',ME);
+if(error||!allow||!allow.length){$('loginMsg').textContent='此帳號（'+ME+'）不在允許名單，請聯絡資訊組長新增。';return}
+MYROW=allow[0];
+$('loginCard').style.display='none';$('app').style.display='block';
+$('who').textContent=ME+'（'+(MYROW.role==='admin'?'管理員':'教師')+(MYROW.teacher_name?'・'+MYROW.teacher_name:'')+'）';
+if(MYROW.role==='admin')$('adminTab').style.display='';
+const{data:settings}=await sb.from('sub_settings').select('*');
+(settings||[]).forEach(s=>{if(s.key==='term')TERM=s.value;if(s.key==='rate')RATE=s.value.per_period||336});
+$('rateInput').value=RATE;
+await loadData();
+$('boardDate').value=fmt(new Date());$('monthSel').value=fmt(new Date()).slice(0,7);
+renderAll();
+}
+async function loadData(){
+const{data:sched}=await sb.from('sub_schedule').select('*')
+.eq('school_year',TERM.school_year).eq('semester',TERM.semester);
+if(sched&&sched.length){SCHED=sched;SEED_MODE=false}
+else{SCHED=window.SEED_CELLS||[];SEED_MODE=true}
+$('seedNote').style.display=SEED_MODE?'':'none';
+const{data:reqs}=await sb.from('sub_requests').select('*').order('date',{ascending:false}).limit(1000);
+REQS=reqs||[];
+const teachers=[...new Set(SCHED.map(c=>c.teacher))].sort();
+$('teacherSel').innerHTML=teachers.map(t=>'<option>'+esc(t)+'</option>').join('');
+if(MYROW.teacher_name&&teachers.includes(MYROW.teacher_name))$('teacherSel').value=MYROW.teacher_name;
+}
+function tab(name){['mine','board','reqs','month','admin'].forEach(t=>{
+$('t-'+t).style.display=t===name?'':'none';
+document.querySelectorAll('nav button[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===name))});
+renderAll()}
+function renderAll(){renderMine();renderBoard();renderReqs();renderMonth();if(MYROW&&MYROW.role==='admin')renderAdmin()}
+function renderMine(){
+const t=$('teacherSel').value;if(!t){$('mineTable').innerHTML='尚無課表';return}
+let h='<table><tr><th>節次</th>'+[1,2,3,4,5].map(w=>'<th>'+WD[w]+'</th>').join('')+'</tr>';
+for(let p=1;p<=7;p++){h+='<tr><th>第'+p+'節</th>';
+for(let w=1;w<=5;w++){const cs=SCHED.filter(c=>c.teacher===t&&+c.weekday===w&&+c.period===p);
+h+=cs.length?cs.map(c=>'<td class="lesson" onclick="openApply(\''+esc(c.teacher)+'\',\''+esc(c.cls)+'\',\''+esc(c.subj)+'\','+w+','+p+')"><b>'+esc(c.cls)+'</b><br>'+esc(c.subj)+'</td>').join('')
+:'<td class="small">空堂</td>'}
+h+='</tr>'}
+$('mineTable').innerHTML=h+'</table><p class="small">每週共 '+SCHED.filter(c=>c.teacher===t).length+' 節</p>';
+}
+function openApply(teacher,cls,subj,wd,period){
+CUR={teacher,cls,subj,weekday:wd,period};
+$('applyTitle').textContent=teacher+'・'+WD[wd]+'第'+period+'節・'+cls+' '+subj;
+$('applyDate').value=nextDateForWeekday(wd);
+$('leaveType').onchange=()=>{$('billing').value=['事假','家庭照顧假'].includes($('leaveType').value)?'自費代課':'公費代課'};
+$('applyModal').style.display='flex';renderRecs();
+}
+function closeModal(){$('applyModal').style.display='none'}
+function renderRecs(){
+if(!CUR)return;const date=$('applyDate').value;if(!date)return;
+if(weekdayOf(date)!==CUR.weekday){$('recList').innerHTML='<p>⚠️ 日期星期與課表不一致（這節是'+WD[CUR.weekday]+'），請改日期。</p>';return}
+if($('applyMode').value==='sub'){
+const recs=recommend(SCHED,REQS,CUR,date);
+$('recList').innerHTML='<h3>推薦空堂老師（同科目／也教這班優先）</h3>'+(recs.length?recs.map(r=>
+'<div class="rec"><span><b>'+esc(r.teacher)+'</b> <span class="small">每週'+r.load+'節</span> '+r.why.map(w=>'<span class="tag">'+esc(w)+'</span>').join('')+'</span>'+
+'<button class="btn alt" onclick="submitReq(\'sub\',\''+esc(r.teacher)+'\')">請他代課</button></div>').join('')
+:'<p>該節沒有空堂老師。</p>');
+}else{
+const cands=swapCandidates(SCHED,CUR,date);
+$('recList').innerHTML='<h3>可調課（同班、雙方互換時段皆空堂，不計鐘點）</h3>'+(cands.length?cands.map((c,i)=>
+'<div class="rec"><span><b>'+esc(c.teacher)+'</b> '+c.date+'（'+WD[c.weekday]+'）第'+c.period+'節 '+esc(CUR.cls)+' '+esc(c.subj)+'</span>'+
+'<button class="btn alt" onclick="submitSwap('+i+')">與他調課</button></div>').join('')
+:'<p>前後兩週沒有可對調的同班課程。</p>');
+window._swapCands=cands;
+}
+}
+async function insertReq(extra){
+const row={school_year:TERM.school_year,semester:TERM.semester,
+date:$('applyDate').value,weekday:CUR.weekday,period:CUR.period,
+cls:CUR.cls,subj:CUR.subj,orig_teacher:CUR.teacher,
+leave_type:$('leaveType').value,billing:$('applyMode').value==='swap'?'不支鐘點':$('billing').value,
+note:$('applyNote').value||null,created_by:ME,...extra};
+const{error}=await sb.from('sub_requests').insert(row);
+if(error){alert('送出失敗：'+error.message);return}
+closeModal();await loadData();renderAll();alert('已送出申請，等待管理員確認。');
+}
+function submitReq(mode,teacher){insertReq({mode,sub_teacher:teacher})}
+function submitSwap(i){const c=window._swapCands[i];
+insertReq({mode:'swap',sub_teacher:c.teacher,swap_date:c.date,swap_period:c.period})}
+function reqHtml(r,admin){
+const st={pending:'⏳待確認',confirmed:'✅已確認',cancelled:'❌已取消'}[r.status]||r.status;
+let h='<div class="rec"><span>'+r.date+'（'+WD[r.weekday]+'）第'+r.period+'節 '+esc(r.cls)+' '+esc(r.subj)+
+'：'+esc(r.orig_teacher)+' → <b>'+esc(r.sub_teacher||'')+'</b> '+
+(r.mode==='swap'?'調課（補課 '+r.swap_date+' 第'+r.swap_period+'節）':'代課・'+esc(r.billing))+
+' <span class="tag">'+st+'</span>'+(r.leave_type?' <span class="tag">'+esc(r.leave_type)+'</span>':'')+
+(r.note?' <span class="small">'+esc(r.note)+'</span>':'')+'</span><span>';
+if(admin&&r.status==='pending')h+='<button class="btn alt" onclick="setStatus(\''+r.id+'\',\'confirmed\')">確認</button> ';
+if(r.status!=='cancelled')h+='<button class="btn warn" onclick="setStatus(\''+r.id+'\',\'cancelled\')">取消</button>';
+return h+'</span></div>';
+}
+async function setStatus(id,status){
+const{error}=await sb.from('sub_requests').update({status,updated_at:new Date().toISOString()}).eq('id',id);
+if(error){alert(error.message);return}await loadData();renderAll();
+}
+function renderBoard(){
+const d=$('boardDate').value||fmt(new Date());
+const rows=REQS.filter(r=>r.date===d&&r.status!=='cancelled');
+$('boardList').innerHTML=rows.length?rows.map(r=>reqHtml(r,false)).join(''):'<p>這天沒有調代課。</p>';
+}
+function copyBoard(){
+const d=$('boardDate').value;const rows=REQS.filter(r=>r.date===d&&r.status!=='cancelled');
+const text=''+d+'\n'+(rows.length?rows.map(r=>
+'第'+r.period+'節 '+r.cls+' '+r.subj+'：'+r.orig_teacher+' → '+r.sub_teacher+
+(r.mode==='swap'?'（調課，補課'+r.swap_date+'第'+r.swap_period+'節）':'（代課）')).join('\n'):'本日無調代課');
+navigator.clipboard.writeText(text).then(()=>alert('已複製，可貼 LINE。'));
+}
+function renderReqs(){
+const mine=REQS.filter(r=>r.created_by===ME||r.orig_teacher===(MYROW&&MYROW.teacher_name));
+$('reqList').innerHTML=mine.length?mine.map(r=>reqHtml(r,false)).join(''):'<p>尚無申請。</p>';
+}
+function renderMonth(){
+const month=$('monthSel').value||fmt(new Date()).slice(0,7);
+const rate=+$('rateInput').value||RATE;
+const{summary,detail}=monthStats(REQS,month,rate);
+$('monthList').innerHTML=summary.length?
+'<table><tr><th>代課老師</th><th>計費</th><th>節數</th><th>金額</th></tr>'+
+summary.map(s=>'<tr><td>'+esc(s.teacher)+'</td><td>'+esc(s.billing)+'</td><td>'+s.count+'</td><td>'+s.amount.toLocaleString()+'</td></tr>').join('')+
+'<tr><th colspan="2">合計</th><th>'+summary.reduce((a,s)=>a+s.count,0)+'</th><th>'+summary.reduce((a,s)=>a+s.amount,0).toLocaleString()+'</th></tr></table>'+
+'<p class="small">逐筆明細 '+detail.length+' 筆，下載 Excel 含總表與明細。</p>'
+:'<p>本月尚無已確認代課。</p>';
+}
+function downloadExcel(){
+const month=$('monthSel').value,rate=+$('rateInput').value||RATE;
+const{summary,detail}=monthStats(REQS,month,rate);
+const wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(
+[['海湖國小兼代課鐘點結算',month,'每節單價',rate],['代課老師','計費','節數','金額'],
+...summary.map(s=>[s.teacher,s.billing,s.count,s.amount]),
+['合計','',summary.reduce((a,s)=>a+s.count,0),summary.reduce((a,s)=>a+s.amount,0)]]),'應領總表');
+XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(
+[['日期','星期','節次','班級','科目','原任老師','代課老師','假別','計費','金額'],
+...detail.map(r=>[r.date,WD[r.weekday],r.period,r.cls,r.subj,r.orig_teacher,r.sub_teacher,r.leave_type||'',r.billing,r.billing==='不支鐘點'?0:rate])]),'逐筆明細');
+XLSX.writeFile(wb,'海湖調代課月結-'+month+'.xlsx');
+}
+async function renderAdmin(){
+const{data}=await sb.from('sub_allowed_users').select('*').order('email');
+$('allowList').innerHTML=(data||[]).map(u=>'<span class="tag">'+esc(u.email)+'・'+esc(u.role)+(u.teacher_name?'・'+esc(u.teacher_name):'')+'</span>').join('');
+$('adminReqs').innerHTML=REQS.length?REQS.slice(0,100).map(r=>reqHtml(r,true)).join(''):'<p>尚無申請。</p>';
+}
+async function addAllow(){
+const email=$('allowEmail').value.trim().toLowerCase();if(!email)return;
+const{error}=await sb.from('sub_allowed_users').upsert({email,role:$('allowRole').value,teacher_name:$('allowName').value.trim()||null});
+if(error){alert(error.message);return}renderAdmin();alert('已新增允許名單。');
+}
+async function replaceSchedule(cells){
+if(!confirm('將覆蓋本學期（'+TERM.school_year+'學年度第'+TERM.semester+'學期）課表共 '+cells.length+' 節，確定？'))return;
+const del=await sb.from('sub_schedule').delete().eq('school_year',TERM.school_year).eq('semester',TERM.semester);
+if(del.error){alert(del.error.message);return}
+for(let i=0;i<cells.length;i+=200){
+const{error}=await sb.from('sub_schedule').insert(cells.slice(i,i+200).map(c=>({
+school_year:TERM.school_year,semester:TERM.semester,teacher:c.teacher,cls:c.cls,subj:c.subj,
+weekday:+c.weekday,period:+c.period})));
+if(error){alert('匯入失敗：'+error.message);return}
+}
+await loadData();renderAll();alert('課表匯入完成，共 '+cells.length+' 節。');
+}
+function importSeed(){replaceSchedule(window.SEED_CELLS||[])}
+function importCsv(){
+const cells=$('csvText').value.trim().split(/\n+/).map(line=>{
+const[teacher,cls,subj,weekday,period]=line.split(',').map(s=>s.trim());
+return{teacher,cls,subj,weekday:+weekday,period:+period};
+}).filter(c=>c.teacher&&c.cls&&c.weekday>=1&&c.weekday<=5&&c.period>=1&&c.period<=7);
+if(!cells.length){alert('CSV 格式不正確。');return}
+replaceSchedule(cells);
+}
+init();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
